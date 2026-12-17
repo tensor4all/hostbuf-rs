@@ -1,0 +1,8 @@
+[package]
+name = "hostbuf"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+description = "Owned host buffers and reusable CPU scratch"
+repository = "https://github.com/tensor4all/hostbuf-rs"
