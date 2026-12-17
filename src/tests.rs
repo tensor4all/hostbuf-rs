@@ -93,6 +93,36 @@ fn layout_selection() {
 }
 
 #[test]
+fn raw_checkout_prefers_smallest_capacity_then_alignment() {
+    let pool = Pool::new(128);
+    let large = vec![0u8; 32];
+    let small = vec![0u32; 2];
+    let small_ptr = small.as_ptr().cast();
+    let less_aligned = vec![0u8; 16];
+    let less_aligned_ptr = less_aligned.as_ptr().cast();
+    let more_aligned = vec![0u32; 4];
+    pool.donate(large);
+    pool.donate(less_aligned);
+    pool.donate(more_aligned);
+    pool.donate(small);
+
+    let mut first = pool.acquire_uninit::<u8>(8).unwrap();
+    assert_eq!(first.as_bytes_mut().as_ptr(), small_ptr);
+    assert_eq!(pool.stats().hits(), 1);
+    assert_eq!(pool.stats().idle_bytes(), 64);
+    let mut second = pool.acquire_uninit::<u8>(8).unwrap();
+    assert_eq!(second.as_bytes_mut().as_ptr(), less_aligned_ptr);
+    assert_eq!(pool.stats().hits(), 2);
+    assert_eq!(pool.stats().misses(), 0);
+    assert_eq!(pool.stats().idle_count(), 2);
+    assert_eq!(pool.stats().idle_bytes(), 48);
+
+    drop((first, second));
+    assert_eq!(pool.stats().idle_count(), 4);
+    assert_eq!(pool.stats().idle_bytes(), 72);
+}
+
+#[test]
 fn requests_limits_clear_and_reclaim() {
     let pool = Pool::new(64);
     assert_eq!(
