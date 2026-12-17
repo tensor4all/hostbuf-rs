@@ -92,34 +92,73 @@ fn layout_selection() {
     assert_eq!(pool.stats().idle_bytes(), 20);
 }
 
-#[test]
-fn raw_checkout_prefers_smallest_capacity_then_alignment() {
+// Same fixed set of idle blocks, donated in two orders: the pair of equal-size
+// blocks is swapped so the outcome cannot come from insertion order.
+fn raw_checkout_scenario(more_aligned_first: bool) {
     let pool = Pool::new(128);
     let large = vec![0u8; 32];
     let small = vec![0u32; 2];
-    let small_ptr = small.as_ptr().cast();
     let less_aligned = vec![0u8; 16];
-    let less_aligned_ptr = less_aligned.as_ptr().cast();
     let more_aligned = vec![0u32; 4];
+    let large_ptr = large.as_ptr();
+    let small_ptr = small.as_ptr();
+    let less_aligned_ptr = less_aligned.as_ptr();
+    let more_aligned_ptr = more_aligned.as_ptr();
     pool.donate(large);
-    pool.donate(less_aligned);
-    pool.donate(more_aligned);
+    if more_aligned_first {
+        pool.donate(more_aligned);
+        pool.donate(less_aligned);
+    } else {
+        pool.donate(less_aligned);
+        pool.donate(more_aligned);
+    }
     pool.donate(small);
 
+    // Smallest capacity wins even though a larger block was donated first.
     let mut first = pool.acquire_uninit::<u8>(8).unwrap();
-    assert_eq!(first.as_bytes_mut().as_ptr(), small_ptr);
+    assert_eq!(first.as_bytes_mut().as_ptr().cast(), small_ptr.cast::<u8>());
     assert_eq!(pool.stats().hits(), 1);
+    assert_eq!(pool.stats().misses(), 0);
+    assert_eq!(pool.stats().idle_count(), 3);
     assert_eq!(pool.stats().idle_bytes(), 64);
+
+    // Among the two equal-size blocks the smallest adequate alignment wins.
     let mut second = pool.acquire_uninit::<u8>(8).unwrap();
-    assert_eq!(second.as_bytes_mut().as_ptr(), less_aligned_ptr);
+    assert_eq!(
+        second.as_bytes_mut().as_ptr().cast(),
+        less_aligned_ptr.cast::<u8>()
+    );
     assert_eq!(pool.stats().hits(), 2);
     assert_eq!(pool.stats().misses(), 0);
     assert_eq!(pool.stats().idle_count(), 2);
     assert_eq!(pool.stats().idle_bytes(), 48);
 
-    drop((first, second));
+    // Only the 32-byte block can satisfy 17 bytes; it is not taken earlier.
+    let mut third = pool.acquire_uninit::<u8>(17).unwrap();
+    assert_eq!(third.as_bytes_mut().as_ptr().cast(), large_ptr.cast::<u8>());
+    assert_eq!(pool.stats().hits(), 3);
+    assert_eq!(pool.stats().idle_bytes(), 16);
+
+    // The more-aligned 16-byte block is still idle and is only now reused.
+    let mut fourth = pool.acquire_uninit::<u8>(9).unwrap();
+    assert_eq!(
+        fourth.as_bytes_mut().as_ptr().cast(),
+        more_aligned_ptr.cast::<u8>()
+    );
+    assert_eq!(pool.stats().hits(), 4);
+    assert_eq!(pool.stats().misses(), 0);
+    assert_eq!(pool.stats().idle_count(), 0);
+    assert_eq!(pool.stats().idle_bytes(), 0);
+
+    drop((first, second, third, fourth));
     assert_eq!(pool.stats().idle_count(), 4);
     assert_eq!(pool.stats().idle_bytes(), 72);
+}
+
+#[test]
+fn raw_checkout_prefers_smallest_capacity_then_alignment() {
+    raw_checkout_scenario(false);
+    raw_checkout_scenario(true);
 }
 
 #[test]
