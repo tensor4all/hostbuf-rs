@@ -162,6 +162,29 @@ fn raw_checkout_prefers_smallest_capacity_then_alignment() {
 }
 
 #[test]
+fn raw_checkout_skips_under_aligned_block() {
+    let pool = Pool::new(64);
+    let bytes = vec![0u8; 16];
+    let bytes_ptr = bytes.as_ptr();
+    pool.donate(bytes);
+    // A 4-byte-aligned request cannot use the 1-byte-aligned idle block.
+    let mut words = pool.acquire_uninit::<u32>(3).unwrap();
+    assert_eq!(words.as_bytes_mut().as_ptr().addr() % 4, 0);
+    assert_eq!(pool.stats().hits(), 0);
+    assert_eq!(pool.stats().misses(), 1);
+    assert_eq!(pool.stats().idle_bytes(), 16);
+    // The skipped block is still the exact fit for a 1-byte-aligned request.
+    let mut tail = pool.acquire_uninit::<u8>(16).unwrap();
+    assert_eq!(tail.as_bytes_mut().as_ptr().cast(), bytes_ptr);
+    assert_eq!(pool.stats().hits(), 1);
+    assert_eq!(pool.stats().misses(), 1);
+    assert_eq!(pool.stats().idle_bytes(), 0);
+    drop((words, tail));
+    assert_eq!(pool.stats().idle_count(), 2);
+    assert_eq!(pool.stats().idle_bytes(), 28);
+}
+
+#[test]
 fn requests_limits_clear_and_reclaim() {
     let pool = Pool::new(64);
     assert_eq!(
