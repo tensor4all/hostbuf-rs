@@ -230,6 +230,69 @@ fn requests_limits_clear_and_reclaim() {
 }
 
 #[test]
+fn reclaim_with_retention_global_policy() {
+    let pool = Pool::new(128);
+    let mut single = Vec::with_capacity(1);
+    single.extend([1_f64]);
+    assert_eq!(single.capacity(), 1);
+    pool.reclaim_with_retention(Buffer::from(single), false);
+    assert_eq!(pool.stats().idle_count(), 0);
+
+    let empty = Vec::<f64>::with_capacity(8);
+    assert_eq!(empty.len(), 0);
+    pool.reclaim_with_retention(Buffer::from(empty), false);
+    assert_eq!(pool.stats().idle_count(), 1);
+    assert_eq!(pool.stats().idle_bytes(), 8 * std::mem::size_of::<f64>());
+
+    let mut one = Vec::<f64>::with_capacity(8);
+    one.push(2_f64);
+    assert_eq!(one.len(), 1);
+    pool.reclaim_with_retention(Buffer::from(one), false);
+    assert_eq!(pool.stats().idle_count(), 2);
+    assert_eq!(
+        pool.stats().idle_bytes(),
+        2 * 8 * std::mem::size_of::<f64>()
+    );
+}
+
+#[test]
+fn reclaim_with_retention_pool_owner_returns_to_pool() {
+    let pool = Pool::new(64);
+    let buf = pool.acquire_filled(2, 7_f64).unwrap();
+    let base = buf.as_slice().as_ptr();
+    pool.reclaim_with_retention(buf, false);
+    assert_eq!(pool.stats().idle_count(), 1);
+    assert_eq!(pool.stats().idle_bytes(), 2 * std::mem::size_of::<f64>());
+    let next = pool.acquire_filled(2, 8_f64).unwrap();
+    assert_eq!(next.as_slice().as_ptr(), base);
+    assert_eq!(pool.stats().hits(), 1);
+    assert_eq!(pool.stats().misses(), 1);
+}
+
+#[test]
+fn reclaim_with_retention_foreign_owner_releases_once() {
+    let pool = Pool::new(64);
+    let released = Arc::new(AtomicUsize::new(0));
+    let on_release = Arc::clone(&released);
+    let mut backing = vec![1u32, 2];
+    let base = backing.as_mut_ptr();
+    // SAFETY: backing owns the exclusive initialized span and is freed only by
+    // the non-unwinding any-thread action. No asynchronous access.
+    let buf = unsafe {
+        Buffer::from_foreign(base, 2, move || {
+            on_release.fetch_add(1, Relaxed);
+            drop(backing);
+        })
+    }
+    .ok()
+    .unwrap();
+    pool.reclaim_with_retention(buf, false);
+    assert_eq!(released.load(Relaxed), 1);
+    assert_eq!(pool.stats().idle_count(), 0);
+    assert_eq!(pool.stats().idle_bytes(), 0);
+}
+
+#[test]
 fn partial_writes_and_unwind() {
     let pool = Pool::new(16);
     let base;
