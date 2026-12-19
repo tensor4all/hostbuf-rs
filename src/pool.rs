@@ -290,6 +290,20 @@ impl Pool {
             self.donate(vec);
         }
     }
+    /// Donate a Global allocation under the caller's retention policy, or
+    /// release a Pool/Foreign owner normally. No data is copied and no
+    /// allocation changes its original return state. `retain_single = false`
+    /// discards capacity-one Global allocations only (it does not look at the
+    /// initialized length).
+    pub fn reclaim_with_retention<T: Copy + 'static>(
+        &self,
+        buffer: Buffer<T>,
+        retain_single: bool,
+    ) {
+        if let Owner::Global(vec) = buffer.owner {
+            self.donate_with_retention(vec, retain_single);
+        }
+    }
 }
 impl Drop for Pool {
     fn drop(&mut self) {
